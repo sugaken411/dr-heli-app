@@ -76,6 +76,15 @@
     
     .history-item { padding: 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; background: #fff; }
     .history-item:last-child { border-bottom: none; }
+    /* 🌟 日別表示・番号入力・修正ボタン（2026-12-06） */
+    .day-nav-btn { min-height: 44px; min-width: 72px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--blue); background: #fff; color: var(--blue); font-size: 14px; font-weight: 800; }
+    .day-type-head { padding: 12px 16px; font-size: 15px; font-weight: 900; background: #f2f2f7; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+    .day-none { padding: 12px 16px; color: var(--sub); font-size: 14px; font-weight: bold; }
+    .btn-edit-rec { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid #fb8c00; background: #fff3e0; color: #e65100; font-size: 14px; font-weight: 800; }
+    .btn-del-rec { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid #ef5350; background: #ffebee; color: #c62828; font-size: 14px; font-weight: 800; }
+    .serial-input { width: 96px !important; margin-bottom: 0 !important; text-align: center; font-size: 20px !important; font-weight: 900; min-height: 48px; }
+    .serial-short { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 6px; font-size: 14px; font-weight: bold; color: var(--brand); cursor: pointer; }
+    .serial-short input { width: 26px; height: 26px; }
     .h-head { display: flex; justify-content: space-between; align-items: center; }
     .h-badge { font-size: 11px; font-weight: bold; padding: 4px 8px; border-radius: 6px; }
     .h-ok { background: #e8f5e9; color: #2e7d32; } .h-ng { background: #ffebee; color: #c62828; }
@@ -108,7 +117,7 @@
       #tab-input { display: none !important; }
       details[open] summary ~ * { display: block; }
       details { break-inside: avoid; }
-      #tab-history .filter-box, #tab-history .card-header, #history-container .btn-small { display: none !important; } /* 🌟 絞り込み欄と削除ボタンは紙に不要 */
+      #tab-history .filter-box, #tab-history .card-header, #history-container .btn-small, .btn-edit-rec, .btn-del-rec { display: none !important; } /* 🌟 絞り込み欄と削除ボタンは紙に不要 */
     }
   </style>
   <style>
@@ -131,7 +140,7 @@
     <button type="button" class="hdr-btn" style="flex-shrink:0; white-space:nowrap;" onclick="location.href='portal.html'">◀ ポータル</button>
     <div class="hdr-title">
       <span style="overflow:hidden; text-overflow:ellipsis;">統合チェックリスト</span>
-      <span class="version-tag" style="flex-shrink:0;" onclick="secretCommand()">v13.1</span>
+      <span class="version-tag" style="flex-shrink:0;" onclick="secretCommand()">v13.2</span>
     </div>
     <div style="display:flex; gap:8px; flex-shrink:0;">
       <button type="button" class="hdr-btn" style="white-space:nowrap;" onclick="clearAllCache(true)">🔄 <span class="btn-label">更新</span></button>
@@ -194,6 +203,7 @@
         </div>
       </div>
 
+      <div id="cl-edit-banner" style="display:none; background:#fff3e0; border:2px solid #fb8c00; color:#e65100; border-radius:10px; padding:12px; margin-bottom:12px; font-size:15px; font-weight:bold;"></div>
       <div id="cl-draft-notice" style="display:none; background:#fff8e1; border:1px solid #ffb300; color:#7a4f00; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:14px; font-weight:bold;"></div>
       <div id="checklist-container"></div>
 
@@ -211,7 +221,24 @@
 
     <div id="tab-history" class="tab-content">
       <h2 class="hidden print:block text-center" style="font-size:18px; margin-bottom:16px;" id="print-title">点検履歴</h2>
-      <div class="card">
+      <div class="type-picker no-print" style="margin-bottom:12px;">
+        <div class="type-btn active" id="hist-view-day" onclick="switchHistoryView('day')" style="font-size:15px;">📅 日別に見る</div>
+        <div class="type-btn" id="hist-view-type" onclick="switchHistoryView('type')" style="font-size:15px;">📋 種類別に見る</div>
+      </div>
+      <div id="hist-day-section">
+        <div class="card">
+          <div class="card-header no-print"><span>📅 日別の点検結果</span></div>
+          <div class="filter-box no-print">
+            <div class="filter-row">
+              <button type="button" class="day-nav-btn" onclick="shiftHistDay(-1)">◀ 前日</button>
+              <input type="date" id="hist-day" class="text-input" style="padding:10px; font-size:16px; flex:1; margin-bottom:0;" onchange="fetchDayHistory()">
+              <button type="button" class="day-nav-btn" onclick="shiftHistDay(1)">翌日 ▶</button>
+            </div>
+          </div>
+          <div id="day-history-container"></div>
+        </div>
+      </div>
+      <div class="card" id="hist-type-section" style="display:none;">
         <div class="card-header">
           <span>🔍 履歴の検索・絞り込み</span>
         </div>
@@ -324,6 +351,11 @@
     let errorDetails = {}; 
     let allHistoryData = []; 
     let mastersCache = {};
+    let editingRecord = null;      // 🌟 履歴から修正中の記録 { type, id, record }。nullなら新規入力
+    let historyView = "day";       // 🌟 履歴タブの表示方法: "day"＝日別 / "type"＝種類別
+    let historyRecordIndex = {};   // 🌟 画面に出している履歴を「種類|点検ID」で引けるようにしておく（修正ボタン用）
+    const TYPE_ORDER = ['始業点検', 'ME機器', 'ナースバック', 'ヘリ内', 'ヘリバック', '終業点検', '待機物品', '定期点検', 'バックボード貸出'];
+    const TYPE_LABEL = { 'ヘリ内': 'ヘリ機内', '待機物品': '待機所物品' };
 
     let tapCount = 0; let tapTimer;
     function secretCommand() {
@@ -419,7 +451,7 @@
 
     function sendErrorLog(errMsg) {
       if(/Load failed|Failed to fetch|NetworkError|network connection was lost|Internet connection appears to be offline|タイムアウト/.test(String(errMsg))) return; // 🌟 電波切れはアプリの不具合ではないため報告しない（原則A4・メール送信枠の節約）
-      try { fetch(GAS_API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "error_log", source: "統合チェックリスト(v13.1)", errorMsg: errMsg, userAgent: navigator.userAgent, authName: localStorage.getItem('aw109_auth_name') || '' }), redirect: "follow" }); } catch(e) {}
+      try { fetch(GAS_API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "error_log", source: "統合チェックリスト(v13.2)", errorMsg: errMsg, userAgent: navigator.userAgent, authName: localStorage.getItem('aw109_auth_name') || '' }), redirect: "follow" }); } catch(e) {}
     }
 
     // 🌟 サーバー側の応答が返ってこない（ハング）場合、fetch自体は永遠に待ち続けてしまうため
@@ -489,6 +521,7 @@
     }
 
     function switchMainTab(tab) {
+      if (tab === 'history' && editingRecord) endEditMode(); // 🌟 修正の途中で履歴に戻ったら修正は取りやめ（保存していない変更は反映しない）
       currentMainTab = tab;
       document.querySelectorAll('.nav-tab').forEach(el => el.classList.remove('active'));
       document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
@@ -502,8 +535,9 @@
     }
 
     function switchType(type) {
+      if (editingRecord) endEditMode(); // 🌟 修正中に別の点検ボタンを押したら、修正をやめて通常の入力に戻る
       currentType = type;
-      document.querySelectorAll('.type-btn').forEach(btn => btn.classList.remove('active'));
+      document.querySelectorAll('.type-btn[id^="btn-type-"]').forEach(btn => btn.classList.remove('active'));
       
       const btnMap = { 'ME機器': 'btn-type-me', 'ナースバック': 'btn-type-ns', 'ヘリ内': 'btn-type-heli', '始業点検': 'btn-type-daily-start', '終業点検': 'btn-type-daily-end', '定期点検': 'btn-type-periodic', 'ヘリバック': 'btn-type-hbag', '待機物品': 'btn-type-taiki', 'バックボード貸出': 'btn-type-backboard' };
       if(btnMap[type]) document.getElementById(btnMap[type]).classList.add("active");
@@ -514,6 +548,7 @@
 
     function loadDataForCurrentView() {
       if (currentMainTab === "input") fetchMaster();
+      else if (historyView === "day") fetchDayHistory();
       else fetchHistory();
     }
 
@@ -548,6 +583,7 @@
       
       currentData = {}; errorDetails = {};
       renderChecklist();
+      if (editingRecord && editingRecord.type === currentType) { applyEditRecord(); return; } // 🌟 修正中は記録の内容を入れる（下書きは使わない）
       initClDraft(); // 🌟 同じ日・同じ点検の入力途中の下書きがあれば戻す
     }
 
@@ -594,8 +630,17 @@
           html += `<div class="chk-row" id="row-${idx}">
             <div class="chk-title-wrapper"><div class="chk-title">${it.name} ${displayConstant} ${it.required ? '<span style="color:var(--brand);font-size:12px;margin-left:4px;">*必須</span>' : ''}</div></div>`;
 
-          const spec = parseInputTypeSpec(it.inputType);
-          if (spec.kind === "text") {
+          const spec = getItemSpec(it);
+          if (spec.kind === "serial") {
+            // 🌟 番号記入欄：定数の数だけ「数字だけ」の欄を並べる（1枚ずつ番号を記録。将来のバックボード貸出との連動用）
+            html += `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">`;
+            for (let si = 0; si < spec.count; si++) {
+              html += `<input type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" class="text-input serial-input" id="serial-${idx}-${si}" placeholder="No." oninput="this.value=this.value.replace(/[０-９]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-0xFEE0);}).replace(/[^0-9]/g,''); updateSerial(${idx})">`;
+            }
+            html += `</div>
+              <label class="serial-short"><input type="checkbox" id="serial-short-${idx}" onchange="updateSerial(${idx})"> 定数（${spec.count}）に足りない・詳細を書く</label>
+              <div class="error-reason" id="err-box-${idx}"><input type="text" class="text-input" placeholder="足りない理由・貸出先などを入力..." id="err-txt-${idx}" onchange="errorDetails[${idx}]=this.value" style="border-color:var(--brand); background:var(--brand-light);"></div>`;
+          } else if (spec.kind === "text") {
             html += `<input type="text" class="text-input" placeholder="テキストを入力..." onchange="setVal(${idx}, this.value)" style="margin-top:8px;">`;
           } else if (spec.kind === "number") {
             const maxAttr = spec.maxLen ? ` maxlength="${spec.maxLen}"` : "";
@@ -628,7 +673,17 @@
 
     function setVal(idx, val) {
       currentData[idx] = val; const targetItem = checklistItems.find(it => it.originalIndex === idx); if(!targetItem) return;
-      const spec = parseInputTypeSpec(targetItem.inputType);
+      const spec = getItemSpec(targetItem);
+
+      if (spec.kind === "serial") {
+        // 保存済みの値（例:「19、21 (不足)」）を欄に戻す。数字以外で区切られた数をそれぞれの欄へ入れる
+        const s = String(val || "");
+        const nums = s.replace(/\(不足\)/g, "").replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).split(/[^0-9]+/).filter(Boolean);
+        for (let si = 0; si < spec.count; si++) { const el = document.getElementById(`serial-${idx}-${si}`); if (el) el.value = nums[si] || ""; }
+        const cb = document.getElementById(`serial-short-${idx}`); if (cb) cb.checked = s.includes("(不足)");
+        updateSerial(idx);
+        return;
+      }
 
       if (spec.kind === "toggle") {
         document.getElementById(`btn-ok-${idx}`).classList.toggle('active', val === '◯');
@@ -649,7 +704,44 @@
       }
     }
 
-    function setAllOk() { checklistItems.forEach(item => { const spec = parseInputTypeSpec(item.inputType); if (spec.kind === "toggle") setVal(item.originalIndex, '◯'); }); }
+    function setAllOk() { checklistItems.forEach(item => { const spec = getItemSpec(item); if (spec.kind === "toggle") setVal(item.originalIndex, '◯'); }); }
+
+    // ===== 🌟 番号記入欄（2026-12-06） =====
+    // 項目名に「No.記入」が入っている項目（例: ヘリトランク・PH階・浜町待機所のバッグボード）は、マスタの入力タイプ
+    // （◯/✕・数値・自由記載）に関わらず、定数の数だけ数字専用の欄を出す。定数は「定数」列、なければ項目名の「(定数:1)」から読む。
+    // 保存する値は番号を「、」でつないだ文字（例:「19、21、47」）。足りない時は末尾に「(不足)」が付き、異常ありとして扱う。
+    function getSerialCount(item) {
+      const name = String(item.name || "");
+      if (!/(No|Ｎｏ|NO)[.．]?\s*記入/.test(name)) return 0;
+      const toNum = v => parseInt(String(v || "").replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^0-9]/g, ""), 10);
+      let n = toNum(item.constant);
+      if (!n) { const m = name.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).match(/定数[:：]\s*(\d+)/); if (m) n = parseInt(m[1], 10); }
+      if (!n || n < 1) n = 1;
+      return Math.min(n, 10);
+    }
+    function getItemSpec(item) {
+      const count = getSerialCount(item);
+      if (count > 0) return { kind: "serial", count: count };
+      return parseInputTypeSpec(item.inputType);
+    }
+    function getSerialState(idx, count) {
+      const nums = [];
+      for (let si = 0; si < count; si++) { const el = document.getElementById(`serial-${idx}-${si}`); const v = el ? el.value.trim() : ""; if (v) nums.push(v); }
+      const cb = document.getElementById(`serial-short-${idx}`);
+      return { nums: nums, short: !!(cb && cb.checked) };
+    }
+    function updateSerial(idx) {
+      const item = checklistItems.find(it => it.originalIndex === idx); if (!item) return;
+      const spec = getItemSpec(item); if (spec.kind !== "serial") return;
+      const st = getSerialState(idx, spec.count);
+      let val = st.nums.join("、");
+      if (st.short) val = (val ? val + " " : "") + "(不足)";
+      currentData[idx] = val;
+      const errBox = document.getElementById(`err-box-${idx}`);
+      if (errBox) errBox.style.display = st.short ? "block" : "none";
+      if (!st.short) { const t = document.getElementById(`err-txt-${idx}`); if (t) t.value = ""; delete errorDetails[idx]; }
+      const row = document.getElementById(`row-${idx}`); if (row) row.classList.remove('error-highlight');
+    }
 
     // 🌟 バックボード貸出簿専用の補助機能（2026-09-01）: セット番号を入力すると、そのセットが
     // 現在貸出中かどうかをその場で表示する。二重貸出・存在しないセットの返却入力を防ぐための確認用。
@@ -787,6 +879,16 @@
 
       checklistItems.forEach(item => {
         const val = currentData[item.originalIndex];
+        const sSpec = getItemSpec(item);
+        if (sSpec.kind === "serial") {
+          // 🌟 番号記入欄：定数の数だけ番号を入れるか、足りない時はチェックして詳細を書く
+          const st = getSerialState(item.originalIndex, sSpec.count);
+          let msg = "";
+          if (st.short) { if (!(errorDetails[item.originalIndex] && errorDetails[item.originalIndex].trim())) msg = "（足りない時の詳細が未記入です）"; }
+          else if (st.nums.length < sSpec.count && (item.required || st.nums.length > 0)) msg = `（番号を${sSpec.count}つ入力するか、足りない時はチェックして詳細を書いてください）`;
+          if (msg) { missing.push(`[${item.category}] ${item.name}${msg}`); document.getElementById(`row-${item.originalIndex}`).classList.add('error-highlight'); if(!firstMissingId) firstMissingId = `row-${item.originalIndex}`; }
+          return;
+        }
         if(item.required && (!val || val === "")) {
           missing.push(`[${item.category}] ${item.name}`); document.getElementById(`row-${item.originalIndex}`).classList.add('error-highlight'); if(!firstMissingId) firstMissingId = `row-${item.originalIndex}`;
         } else if (val === "✕" && !(errorDetails[item.originalIndex] && errorDetails[item.originalIndex].trim())) {
@@ -802,7 +904,11 @@
       }
 
       let judgment = "異常なし"; let errorList = [];
-      checklistItems.forEach(item => { let val = currentData[item.originalIndex]; if (val === "✕") { judgment = "異常あり"; errorList.push(`${item.category} - ${item.name} (${errorDetails[item.originalIndex] || '詳細未記入'})`); } });
+      checklistItems.forEach(item => {
+        let val = currentData[item.originalIndex];
+        if (val === "✕") { judgment = "異常あり"; errorList.push(`${item.category} - ${item.name} (${errorDetails[item.originalIndex] || '詳細未記入'})`); }
+        else if (getItemSpec(item).kind === "serial" && String(val || "").includes("(不足)")) { judgment = "異常あり"; errorList.push(`${item.category} - ${item.name} 不足 (${errorDetails[item.originalIndex] || '詳細未記入'})`); }
+      });
 
       let rawJson = {};
       checklistItems.forEach(item => { let val = currentData[item.originalIndex] || ""; rawJson[`${item.category}_${item.name}`] = val; if(errorDetails[item.originalIndex]) rawJson[`${item.category}_${item.name}_詳細`] = errorDetails[item.originalIndex]; });
@@ -810,6 +916,7 @@
 
       const payload = { date: document.getElementById("c-date").value, time: document.getElementById("c-time").value, staff: staff, judgment: judgment, errorItems: errorList.length > 0 ? errorList.join(" / ") : "なし", rawJson: rawJson };
 
+      if (editingRecord) { await submitEditedRecord(payload, judgment); return; } // 🌟 履歴からの修正は元の記録を上書きする
       if(!confirm(`総合判定: ${judgment}\n【${currentType}】のデータを保存しますか？`)) return;
 
       const btn = document.getElementById("btn-save"); btn.innerText = "保存中..."; btn.disabled = true;
@@ -830,7 +937,13 @@
           try { localStorage.removeItem(clDraftKey); localStorage.removeItem(submitIdKey); } catch (e) {}
           if (json.emailSent === false) alert("点検結果は保存しましたが、管理者への異常報告メールは送信できませんでした。\n管理者へ直接連絡してください。");
           document.getElementById("cl-draft-notice").style.display = "none";
-          alert("点検を完了しました！"); fetchChecklistStatus(); fetchHistory(true); switchMainTab('history');
+          alert("点検を完了しました！");
+          // 🌟 保存後は履歴画面へ移らず、点検入力画面のまま次の点検に進めるようにする（2026-12-06）
+          fetchChecklistStatus();
+          currentData = {}; errorDetails = {};
+          renderChecklist(); initClDraft();
+          const nowT = new Date(); document.getElementById("c-time").value = `${String(nowT.getHours()).padStart(2,'0')}:${String(nowT.getMinutes()).padStart(2,'0')}`;
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         } else { throw new Error(json.message); }
       } catch(e) {
         saveClDraftNow();
@@ -890,40 +1003,201 @@
 
       if(filtered.length === 0) { container.innerHTML = `<div style="padding:40px; text-align:center; color:var(--sub); font-weight:bold;">指定した期間の履歴はありません。</div>`; return; }
       
-      filtered.forEach(h => {
-        const isOk = h.judgment === "異常なし"; const badgeClass = isOk ? "h-ok" : "h-ng"; const badgeText = isOk ? "✅ 異常なし" : "⚠️ 異常あり";
-        const remarks = h.rawJson["全体特記事項"] ? `<div class="h-remarks">💬 連絡事項：<br>${h.rawJson["全体特記事項"]}</div>` : "";
-        let detailsHtml = '<div style="margin-top:8px; font-size:12px; color:var(--ink); background:#f9f9f9; padding:8px; border-radius:6px; border:1px solid #e5e5ea; display:grid; gap:4px;">';
-        for(let key in h.rawJson) {
-          if(key !== "全体特記事項" && !key.endsWith("_詳細")) {
-            if (currentType === '始業点検' && !key.includes('始業')) continue; if (currentType === '終業点検' && !key.includes('終業')) continue;
-            let val = h.rawJson[key]; let detailText = h.rawJson[key + "_詳細"] ? ` <span style="color:#c62828; font-weight:bold;">(${h.rawJson[key + "_詳細"]})</span>` : "";
-            detailsHtml += `<div><span style="color:var(--sub);">・${key.replace('_', '：')}</span> <b>${val}</b>${detailText}</div>`;
-          }
-        }
-        detailsHtml += '</div>';
-        container.innerHTML += `
-          <div class="history-item">
-            <div class="h-head"><span class="h-meta">${h.date} ${h.time} ｜ Ns: ${h.staff}</span><span class="h-badge ${badgeClass}">${badgeText}</span></div>
-            ${!isOk ? `<div class="h-err"><b>異常報告：</b><br>${h.errorItems}</div>` : ''} ${remarks}
-            <details style="margin-top:8px; cursor:pointer;">
-              <summary style="font-size:12px; color:var(--blue); font-weight:bold; outline:none; user-select:none;">▶ 全項目の詳細データを見る</summary>${detailsHtml}
-              <div style="margin-top:12px; text-align:right;"><button type="button" class="btn-small" style="background:#ffebee; color:#c62828; border:1px solid #ef5350;" onclick="deleteRecord('${h.id}')">🗑️ この履歴を削除</button></div>
-            </details>
-          </div>
-        `;
-      });
+      historyRecordIndex = {};
+      container.innerHTML = filtered.map(h => buildHistoryItemHtml(h, currentType, false)).join("");
     }
 
-    async function deleteRecord(recordId) {
+    // 🌟 履歴1件分の表示（種類別・日別で共通）。記録の文字は画面に埋め込む前に無害化する
+    function buildHistoryItemHtml(h, type, showType) {
+      historyRecordIndex[`${type}|${h.id}`] = h;
+      const esc = escapeQaText;
+      const raw = h.rawJson || {};
+      const isOk = h.judgment === "異常なし"; const badgeClass = isOk ? "h-ok" : "h-ng"; const badgeText = isOk ? "✅ 異常なし" : "⚠️ 異常あり";
+      const remarks = raw["全体特記事項"] ? `<div class="h-remarks">💬 連絡事項：<br>${esc(raw["全体特記事項"])}</div>` : "";
+      const edited = raw["最終修正"] ? `<div style="font-size:12px; color:#e65100; font-weight:bold;">✏️ 修正済み（${esc(raw["最終修正"])}）</div>` : "";
+      let detailsHtml = '<div style="margin-top:8px; font-size:13px; color:var(--ink); background:#f9f9f9; padding:8px; border-radius:6px; border:1px solid #e5e5ea; display:grid; gap:4px;">';
+      for (let key in raw) {
+        if (key === "全体特記事項" || key === "最終修正" || key.endsWith("_詳細")) continue;
+        if (type === '始業点検' && !key.includes('始業')) continue; if (type === '終業点検' && !key.includes('終業')) continue;
+        const detailText = raw[key + "_詳細"] ? ` <span style="color:#c62828; font-weight:bold;">(${esc(raw[key + "_詳細"])})</span>` : "";
+        detailsHtml += `<div><span style="color:var(--sub);">・${esc(key.replace('_', '：'))}</span> <b>${esc(raw[key])}</b>${detailText}</div>`;
+      }
+      detailsHtml += '</div>';
+      const typeArg = String(type).replace(/'/g, "\\'"); const idArg = String(h.id).replace(/'/g, "\\'");
+      return `
+        <div class="history-item">
+          <div class="h-head"><span class="h-meta">${showType ? "" : esc(h.date) + " "}${esc(h.time)} ｜ Ns: ${esc(h.staff)}</span><span class="h-badge ${badgeClass}">${badgeText}</span></div>
+          ${!isOk ? `<div class="h-err"><b>異常報告：</b><br>${esc(h.errorItems)}</div>` : ''} ${remarks} ${edited}
+          <details style="margin-top:8px; cursor:pointer;">
+            <summary style="font-size:13px; color:var(--blue); font-weight:bold; outline:none; user-select:none; min-height:32px;">▶ 全項目の詳細データを見る</summary>${detailsHtml}
+          </details>
+          <div style="margin-top:8px; display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-edit-rec" onclick="startEditRecord('${typeArg}', '${idArg}')">✏️ この記録を修正</button>
+            <button type="button" class="btn-del-rec" onclick="deleteRecord('${idArg}', '${typeArg}')">🗑️ 削除</button>
+          </div>
+        </div>`;
+    }
+
+    async function deleteRecord(recordId, type) {
       if(!confirm("本当にこの点検履歴を削除しますか？\n（この操作は取り消せません）")) return;
       showLoader("削除中...", "データベースから履歴を削除しています");
       try {
-        const reqType = currentType;
+        const reqType = type || currentType;
         const res = await fetch(GAS_API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "delete_checklist_record", password: PIN_CODE, id: recordId, type: reqType }), redirect: "follow" });
         const json = await parseGasResponse(res);
-        if (json.status === "success") { alert("履歴を削除しました。"); fetchChecklistStatus(); fetchHistory(true); } else { alert("削除に失敗しました: " + json.message); }
+        if (json.status === "success") { alert("履歴を削除しました。"); fetchChecklistStatus(); refreshHistoryView(); } else { alert("削除に失敗しました: " + json.message); }
       } catch(e) { alert("通信エラーが発生しました。"); sendErrorLog(`Msg: ${e.message || e}\nStack: ${e.stack || e.toString()}`); } finally { hideLoader(); }
+    }
+
+    function refreshHistoryView() { if (historyView === "day") fetchDayHistory(); else fetchHistory(true); }
+
+    // ===== 🌟 日別の点検結果（2026-12-06） =====
+    // 1日分の全点検（始業〜バックボード貸出）を並べて表示する。サーバー(GAS v3.9以降)の fetch_checklist_day を使う。
+    function switchHistoryView(view) {
+      setHistoryViewUi(view);
+      loadDataForCurrentView();
+    }
+    function setHistoryViewUi(view) {
+      historyView = view;
+      document.getElementById("hist-view-day").classList.toggle("active", view === "day");
+      document.getElementById("hist-view-type").classList.toggle("active", view === "type");
+      document.getElementById("hist-day-section").style.display = view === "day" ? "block" : "none";
+      document.getElementById("hist-type-section").style.display = view === "type" ? "block" : "none";
+      if (view === "type") document.getElementById("hist-target-type").value = currentType;
+    }
+    function shiftHistDay(diff) {
+      const el = document.getElementById("hist-day");
+      const base = el.value ? new Date(el.value + "T00:00:00") : new Date(getTodayString() + "T00:00:00");
+      base.setDate(base.getDate() + diff);
+      el.value = `${base.getFullYear()}-${String(base.getMonth()+1).padStart(2,'0')}-${String(base.getDate()).padStart(2,'0')}`;
+      fetchDayHistory();
+    }
+    async function fetchDayHistory() {
+      const dayEl = document.getElementById("hist-day");
+      if (!dayEl.value) dayEl.value = document.getElementById("c-date").value || getTodayString();
+      const day = dayEl.value;
+      document.getElementById("print-title").innerText = `${day} の点検結果`;
+      const container = document.getElementById("day-history-container");
+      container.innerHTML = "";
+      showLoader(`${day} の点検結果を読込中...`, "全ての点検の記録を集めています");
+      try {
+        const json = await fetchGasJson({ action: "fetch_checklist_day", password: PIN_CODE, date: day });
+        if (json.status !== "success") {
+          const m = String(json.message || "");
+          container.innerHTML = `<div class="day-none">${m.includes("不明なアクション") ? "サーバーの更新がまだ反映されていません。しばらくしてから開き直してください。" : "読み込みに失敗しました: " + escapeQaText(m)}</div>`;
+          return;
+        }
+        historyRecordIndex = {};
+        const recs = json.records || {};
+        let html = "";
+        TYPE_ORDER.forEach(type => {
+          const list = Array.isArray(recs[type]) ? recs[type] : [];
+          const label = TYPE_LABEL[type] || type;
+          const status = list.length === 0 ? `<span style="color:var(--sub); font-size:13px;">未実施</span>` : (list.some(h => h.judgment !== "異常なし") ? `<span style="color:#c62828; font-size:13px;">⚠️ 異常あり</span>` : `<span style="color:#2e7d32; font-size:13px;">✅ ${list.length}件</span>`);
+          html += `<div class="day-type-head"><span>${escapeQaText(label)}</span>${status}</div>`;
+          if (list.length === 0) html += `<div class="day-none">この日の記録はありません</div>`;
+          else html += list.map(h => buildHistoryItemHtml(h, type, true)).join("");
+        });
+        container.innerHTML = html;
+      } catch(e) {
+        container.innerHTML = `<div class="day-none">通信エラーで読み込めませんでした。電波の良い場所で開き直してください。</div>`;
+        sendErrorLog(`Msg: ${e.message || e}\nStack: ${e.stack || e.toString()}`);
+      } finally { hideLoader(); }
+    }
+
+    // ===== 🌟 履歴からの修正入力（2026-12-06） =====
+    // 「✏️ この記録を修正」で点検入力画面に記録の内容を入れて開く。保存すると元の行を上書きする（行は増えない）。
+    // 修正中は下書きの自動保存を止める（同じ日の新規入力の下書きと混ざらないようにするため）。
+    function toDashDate(d) {
+      const m = String(d || "").match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
+      return m ? `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}` : getTodayString();
+    }
+    function startEditRecord(type, id) {
+      const h = historyRecordIndex[`${type}|${id}`]; if (!h) return;
+      if (!confirm(`${h.date} ${h.time} の【${TYPE_LABEL[type] || type}】の記録を修正しますか？`)) return;
+      saveClDraftNow(); clDraftReady = false; clearTimeout(clDraftTimer);
+      currentType = type;
+      document.querySelectorAll('.type-btn[id^="btn-type-"]').forEach(btn => btn.classList.remove('active'));
+      const btnMap = { 'ME機器': 'btn-type-me', 'ナースバック': 'btn-type-ns', 'ヘリ内': 'btn-type-heli', '始業点検': 'btn-type-daily-start', '終業点検': 'btn-type-daily-end', '定期点検': 'btn-type-periodic', 'ヘリバック': 'btn-type-hbag', '待機物品': 'btn-type-taiki', 'バックボード貸出': 'btn-type-backboard' };
+      if (btnMap[type]) document.getElementById(btnMap[type]).classList.add("active");
+      document.getElementById("current-check-title").innerText = `${type} の修正`;
+      document.getElementById("c-date").value = toDashDate(h.date);
+      document.getElementById("c-time").value = h.time || "";
+      const sel = document.getElementById("c-staff");
+      if (h.staff && !Array.from(sel.options).some(o => o.value === h.staff)) { const o = document.createElement("option"); o.value = h.staff; o.textContent = h.staff; sel.appendChild(o); }
+      if (h.staff) sel.value = h.staff;
+      editingRecord = { type: type, id: id, record: h };
+      currentMainTab = 'input';
+      document.querySelectorAll('.nav-tab').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+      document.getElementById('nav-tab-input').classList.add('active');
+      document.getElementById('tab-input').classList.add('active');
+      document.getElementById('btn-print').style.display = 'none';
+      window.scrollTo({ top: 0 });
+      fetchMaster();
+    }
+    function applyEditRecord() {
+      const r = (editingRecord.record && editingRecord.record.rawJson) || {};
+      clDraftReady = false; clDraftKey = "";
+      document.getElementById("cl-draft-notice").style.display = "none";
+      const values = {}, details = {}, texts = {};
+      checklistItems.forEach(item => {
+        const k = clItemKey(item);
+        if (r[k] !== undefined && r[k] !== "") { values[k] = r[k]; texts[k] = r[k]; }
+        if (r[k + "_詳細"]) details[k] = r[k + "_詳細"];
+      });
+      applyClDraft({ values: values, details: details, texts: texts, remarks: r["全体特記事項"] || "" });
+      const h = editingRecord.record;
+      const banner = document.getElementById("cl-edit-banner");
+      banner.innerHTML = `✏️ 修正中：${escapeQaText(h.date)} ${escapeQaText(h.time)} の記録（点検者 ${escapeQaText(h.staff)}）<br><span style="font-size:13px; font-weight:normal;">保存すると元の記録が書き換わります（新しい記録は増えません）。</span><div style="margin-top:8px;"><button type="button" class="btn-edit-rec" onclick="cancelEditMode()">修正をやめる</button></div>`;
+      banner.style.display = "block";
+      document.getElementById("btn-save").innerText = "修正内容を保存する";
+    }
+    function endEditMode() {
+      editingRecord = null;
+      document.getElementById("cl-edit-banner").style.display = "none";
+      document.getElementById("btn-save").innerText = "点検データを保存する";
+      document.getElementById("current-check-title").innerText = `${currentType} の入力`;
+      resetTime();
+    }
+    function cancelEditMode() {
+      if (!confirm("修正をやめて、通常の点検入力に戻りますか？\n（修正した内容は保存されません）")) return;
+      endEditMode();
+      fetchChecklistStatus();
+      if (mastersCache[currentType]) filterAndRender(mastersCache[currentType]); else fetchMaster();
+    }
+    async function submitEditedRecord(payload, judgment) {
+      const ed = editingRecord;
+      if (!confirm(`総合判定: ${judgment}\n【${ed.type}】${ed.record.date} ${ed.record.time} の記録を、この内容で書き換えますか？`)) return;
+      const btn = document.getElementById("btn-save"); btn.innerText = "保存中..."; btn.disabled = true;
+      showLoader("修正を保存中...", "元の記録を書き換えています");
+      let ok = false;
+      try {
+        const res = await fetch(GAS_API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "update_checklist_record", password: PIN_CODE, type: ed.type, id: ed.id, data: payload }), redirect: "follow" });
+        const json = await parseGasResponse(res);
+        if (json.status === "success") {
+          ok = true;
+          if (json.emailSent === false) alert("修正は保存しましたが、管理者への異常報告メールは送信できませんでした。\n管理者へ直接連絡してください。");
+          alert("修正を保存しました。");
+          const day = toDashDate(payload.date);
+          endEditMode();
+          fetchChecklistStatus();
+          document.getElementById("hist-day").value = day;
+          setHistoryViewUi("day");
+          switchMainTab('history');
+        } else if (String(json.message || "").includes("不明なアクション")) {
+          alert("サーバーの更新がまだ反映されていないため、修正を保存できませんでした。\nしばらくしてからもう一度お試しください。");
+        } else { throw new Error(json.message); }
+      } catch(e) {
+        const m = String(e.message || e);
+        if ((e && e.isTimeout) || m.includes("Load failed") || m.includes("Failed to fetch") || m.includes("NetworkError") || m.includes("network connection was lost")) {
+          // 🌟 電波切れはアプリの不具合ではないため報告しない（原則A4）。上書き保存なので、送り直しても記録は増えない
+          alert("電波が弱く、修正を保存できませんでした。\n画面の内容はそのまま残っています。電波の良い場所で、もう一度保存してください。\n（同じ記録の書き換えなので、二重には登録されません）");
+        } else {
+          alert("修正の保存でエラーが発生しました: " + m);
+          sendErrorLog(`Msg: ${m}\nStack: ${e.stack || e.toString()}`);
+        }
+      } finally { btn.disabled = false; if (!ok && editingRecord) btn.innerText = "修正内容を保存する"; hideLoader(); }
     }
   </script>
 </body>
