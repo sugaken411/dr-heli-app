@@ -1,4 +1,4 @@
-const GAS_VERSION = "v3.8"; // 🌟 v3.8(2026-10-17): 事案の削除(delete_record)を管理者のみにし、管理者本人のログインパスワード再入力で照合。管理者以外は削除依頼(request_delete)で管理者にメール（固定パスワード廃止後、削除ボタンのコードが入力不能になっていた問題の修正）。 🌟 v3.7(2026-10-17): 要請番号を常に文字として保存（枝番付き「18652-1」と枝番なし「18653」が数値・文字に分かれてシートの並べ替えが崩れる問題の修正）。 🌟 v3.6(2026-10-17): DB_日報を見出しの名前で読み書き（列の並べ替え可・足りない列は右端に追加）、機長/整備士/CS・デブリーフィング欄の参照用列を追加、業務種別をマスタ_基本設定で管理（fetch_init/fetch_all_reportsでworkTypesを返す、add_masterにworktype追加）、メール宛先の追加をメールアドレスの見出しで書く、fetch_daily_reportにstaff_only追加。 🌟 v3.5(2026-10-11): 日誌保存をロックで1件ずつ処理（行の重複防止）、タイムライン未送信時に既存を消さない、DB_日報に見出しと参照用の列（F〜M）を追加。 🌟 v3.4(2026-10-07): 通信タイムアウト後の送り直しによる二重登録の防止（submit/submit_checklist/submit_question）、メール送信失敗で保存がエラー扱いになる問題の修正、編集画面用に1件だけ返すfetch_caseを追加。
+const GAS_VERSION = "v3.9"; // 🌟 v3.9(2026-12-06): 点検の日別表示(fetch_checklist_day)と、点検記録の修正(update_checklist_record・同じ行を上書き、修正者と日時を記録)を追加。 🌟 v3.8(2026-10-17): 事案の削除(delete_record)を管理者のみにし、管理者本人のログインパスワード再入力で照合。管理者以外は削除依頼(request_delete)で管理者にメール（固定パスワード廃止後、削除ボタンのコードが入力不能になっていた問題の修正）。 🌟 v3.7(2026-10-17): 要請番号を常に文字として保存（枝番付き「18652-1」と枝番なし「18653」が数値・文字に分かれてシートの並べ替えが崩れる問題の修正）。 🌟 v3.6(2026-10-17): DB_日報を見出しの名前で読み書き（列の並べ替え可・足りない列は右端に追加）、機長/整備士/CS・デブリーフィング欄の参照用列を追加、業務種別をマスタ_基本設定で管理（fetch_init/fetch_all_reportsでworkTypesを返す、add_masterにworktype追加）、メール宛先の追加をメールアドレスの見出しで書く、fetch_daily_reportにstaff_only追加。 🌟 v3.5(2026-10-11): 日誌保存をロックで1件ずつ処理（行の重複防止）、タイムライン未送信時に既存を消さない、DB_日報に見出しと参照用の列（F〜M）を追加。 🌟 v3.4(2026-10-07): 通信タイムアウト後の送り直しによる二重登録の防止（submit/submit_checklist/submit_question）、メール送信失敗で保存がエラー扱いになる問題の修正、編集画面用に1件だけ返すfetch_caseを追加。
 // v3.3:// 🌟 セキュリティ強化: 全アクション共通の固定パスワード(PIN_ADMIN="9999"、コード上に平文で公開されていた)を廃止。
 // 緊急管理者アクセス(emergency_admin_login)も廃止。復旧が必要な場合はスプレッドシートを直接編集する運用に統一。
 const GAS_API_URL = "https://script.google.com/macros/s/AKfycbzdmgxL3GL-x7sANo05V4nujuZ9CzKTZIuQ-KMNJlawOAJdcMTMZH37c4S0xdSXRFnr/exec";
@@ -633,7 +633,8 @@ function doPost(e) {
      "answer_question", "fetch_checklist", "submit_checklist", "fetch_checklist_history",
      "fetch_checklist_status", "delete_checklist_record", "manage_news", "manage_manual", "manage_qa_full",
      "update_library_record", "auth_register", "auth_login", "set_admin_flag",
-     "auth_request_reset", "auth_reset_password", "fetch_backboard_status", "fetch_case", "request_delete"
+     "auth_request_reset", "auth_reset_password", "fetch_backboard_status", "fetch_case", "request_delete",
+     "fetch_checklist_day", "update_checklist_record"
    ];
 
    if (!allowed.includes(action)) {
@@ -1496,6 +1497,117 @@ function doPost(e) {
        if(history.length >= 60) break;
      }
      return ContentService.createTextOutput(JSON.stringify({ status: "success", history: history })).setMimeType(ContentService.MimeType.JSON);
+   }
+
+   // 🌟 v3.9(2026-12-06): 日別の点検結果。指定日の全点検タイプの記録をまとめて返す（履歴の「📅 日別」表示用）。
+   // 列は見出し名で探す（固定列番号は使わない）。始業点検・終業点検は同じDB_点検_日常に入っているため、
+   // 詳細データJSONの項目名に「始業」「終業」が含まれるかで振り分ける（fetch_checklist_statusと同じ判定）。
+   if (action === "fetch_checklist_day") {
+     let targetDateStr = String(requestData.date || "");
+     if (!/^\d{4}[-\/]\d{2}[-\/]\d{2}$/.test(targetDateStr)) targetDateStr = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+     const targetDash = targetDateStr.replace(/\//g, "-");
+     const targetSlash = targetDateStr.replace(/-/g, "/");
+     const types = Object.keys(TYPE_TO_SHEET_MAP);
+     const records = {};
+     const sheetCache = {}; // 同じシート（日常）を2回読まないためのキャッシュ
+     types.forEach(t => {
+       records[t] = [];
+       const sheetName = resolveSheetName(t, false);
+       if (!sheetCache.hasOwnProperty(sheetName)) {
+         const sh = ss.getSheetByName(sheetName);
+         sheetCache[sheetName] = sh ? sh.getDataRange().getDisplayValues() : null;
+       }
+       const d = sheetCache[sheetName];
+       if (!d || d.length < 2) return;
+       const head = d[0].map(h => String(h).trim());
+       const cId = head.indexOf("点検ID"), cDate = head.indexOf("点検日"), cTime = head.indexOf("実施時間");
+       const cStaff = head.indexOf("点検者"), cJudg = head.indexOf("総合判定"), cErr = head.indexOf("異常項目リスト"), cJson = head.indexOf("詳細データJSON");
+       if (cId === -1 || cDate === -1 || cJson === -1) return;
+       for (let i = 1; i < d.length; i++) {
+         if (!d[i][cId]) continue;
+         if (d[i][cDate] !== targetDash && d[i][cDate] !== targetSlash) continue;
+         if ((t === "始業点検" || t === "終業点検") && !String(d[i][cJson]).includes(t.substring(0, 2))) continue;
+         let rawData = {};
+         try { rawData = JSON.parse(d[i][cJson]); } catch (err) {}
+         records[t].push({
+           id: d[i][cId], date: d[i][cDate],
+           time: cTime !== -1 ? d[i][cTime] : "",
+           staff: cStaff !== -1 ? d[i][cStaff] : "",
+           judgment: cJudg !== -1 ? d[i][cJudg] : "",
+           errorItems: cErr !== -1 ? d[i][cErr] : "",
+           rawJson: rawData
+         });
+       }
+     });
+     return ContentService.createTextOutput(JSON.stringify({ status: "success", date: targetDash, types: types, records: records })).setMimeType(ContentService.MimeType.JSON);
+   }
+
+
+   // 🌟 v3.9(2026-12-06): 点検記録の修正。点検IDで行を探し、同じ行を上書きする（行は増やさない・点検IDは変えない）。
+   // 誰がいつ直したかは「最終修正」列があればそこへ、なければ詳細データJSONの「最終修正」に残す（列の追加はしない）。
+   // 同時に2人が直した時に行がずれないようロックで1件ずつ処理する。
+   if (action === "update_checklist_record") {
+     const typeName = requestData.type || "";
+     const sheetName = resolveSheetName(typeName, false);
+     const dbSheet = ss.getSheetByName(sheetName);
+     if (!dbSheet) return ContentService.createTextOutput(JSON.stringify({ status: "error", message: `データ保存シート(${sheetName})が見つかりません。` })).setMimeType(ContentService.MimeType.JSON);
+     const p = requestData.data || {};
+     if (!p.rawJson || typeof p.rawJson !== "object") return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "修正データが不正です。" })).setMimeType(ContentService.MimeType.JSON);
+     const targetId = String(requestData.id || "").trim();
+     if (!targetId) return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "点検IDが指定されていません。" })).setMimeType(ContentService.MimeType.JSON);
+
+     const clLock = LockService.getScriptLock();
+     try { clLock.waitLock(20000); } catch (lockErr) {
+       return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "他の保存処理と重なりました。少し待ってからもう一度保存してください。" })).setMimeType(ContentService.MimeType.JSON);
+     }
+     let oldJudg = "", oldErr = "";
+     try {
+       const data = dbSheet.getDataRange().getDisplayValues();
+       const head = data[0].map(h => String(h).trim());
+       const idIdx = head.indexOf("点検ID");
+       if (idIdx === -1) return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "シートに「点検ID」列が存在しません。" })).setMimeType(ContentService.MimeType.JSON);
+       let rowIndex = -1;
+       for (let i = 1; i < data.length; i++) { if (String(data[i][idIdx]).trim() === targetId) { rowIndex = i + 1; break; } }
+       if (rowIndex === -1) return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "対象の点検記録が見つかりません（削除された可能性があります）。" })).setMimeType(ContentService.MimeType.JSON);
+
+       const rowVals = dbSheet.getRange(rowIndex, 1, 1, head.length).getValues()[0];
+       const col = name => head.indexOf(name);
+       if (col("総合判定") !== -1) oldJudg = String(data[rowIndex - 1][col("総合判定")]);
+       if (col("異常項目リスト") !== -1) oldErr = String(data[rowIndex - 1][col("異常項目リスト")]);
+       const editedAt = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy/MM/dd HH:mm");
+       const editNote = `${editedAt} ${requestData.authName || ""}`.trim();
+       const rawJson = p.rawJson;
+       if (col("最終修正") === -1) rawJson["最終修正"] = editNote;
+       const setVal = (colName, val) => { const idx = col(colName); if (idx !== -1 && val !== undefined) rowVals[idx] = sanitizeInput(val); };
+       setVal("点検日", p.date);
+       setVal("実施時間", p.time);
+       setVal("点検者", p.staff);
+       setVal("総合判定", p.judgment);
+       setVal("異常項目リスト", p.errorItems);
+       setVal("詳細データJSON", JSON.stringify(rawJson));
+       setVal("最終修正", editNote);
+       dbSheet.getRange(rowIndex, 1, 1, head.length).setValues([rowVals]);
+       SpreadsheetApp.flush();
+     } finally {
+       clLock.releaseLock();
+     }
+
+     // 修正で新しく異常が増えた・変わった時だけ管理者へメール（同じ異常のままの修正では送らない）
+     let emailSent;
+     if ((p.judgment === "異常あり" || (p.errorItems && p.errorItems !== "なし")) && String(p.errorItems) !== oldErr) {
+       const emails = getAdminMailList();
+       if (emails) {
+         try {
+           MailApp.sendEmail({
+             to: emails,
+             subject: `【AW109 EMS】⚠️ ${typeName}点検で異常が報告されました（記録の修正）`,
+             body: `【点検報告アラート（修正）】\n\n・日付: ${p.date} ${p.time}\n・点検者: ${p.staff}\n・修正者: ${requestData.authName || "不明"}\n・異常項目: ${p.errorItems}\n・修正前の判定: ${oldJudg || "不明"}\n\nシステムで詳細を確認し、対応をお願いします。`
+           });
+           emailSent = true;
+         } catch (mailErr) { emailSent = false; }
+       }
+     }
+     return ContentService.createTextOutput(JSON.stringify({ status: "success", emailSent: emailSent })).setMimeType(ContentService.MimeType.JSON);
    }
 
 
