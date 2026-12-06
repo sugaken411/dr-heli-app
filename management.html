@@ -76,7 +76,7 @@
   <header class="no-print">
     <button type="button" class="hdr-btn" style="flex-shrink:0; white-space:nowrap;" onclick="location.href='portal.html'">◀ ポータル</button>
     <div class="font-black text-base flex items-center gap-2" style="flex:1; min-width:0; overflow:hidden; white-space:nowrap;">
-      <span style="overflow:hidden; text-overflow:ellipsis;">統括・業務管理</span> <span class="bg-slate-800 text-white text-[10px] px-1.5 py-0.5 rounded" style="flex-shrink:0;">v1.8</span>
+      <span style="overflow:hidden; text-overflow:ellipsis;">統括・業務管理</span> <span class="bg-slate-800 text-white text-[10px] px-1.5 py-0.5 rounded" style="flex-shrink:0;">v1.9</span>
       <span id="sync-timestamp" class="text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 hidden" style="flex-shrink:0;"></span>
     </div>
     <button type="button" class="hdr-btn" style="flex-shrink:0; white-space:nowrap;" onclick="fetchData()">🔄 <span class="btn-label">更新</span></button>
@@ -520,6 +520,16 @@
         const dat = monthData[dateKey];
         const weekStr = ["日","月","火","水","木","金","土"][new Date(dateKey.replace(/-/g, '/')).getDay()];
         
+        if(!dat.exists && dateKey <= slotLimitKey()) {
+          // 🌟 日誌がまだ無い日も枠として出す（押すと日誌を作成できる）
+          listBody.innerHTML += `
+            <tr class="bg-slate-50/60 hover:bg-amber-50">
+              <td class="px-4 py-3 font-mono font-bold text-slate-400">${dateKey} (${weekStr})</td>
+              <td class="px-4 py-3 text-slate-400 font-bold" colspan="4">未記入</td>
+              <td class="px-4 py-3 text-center no-print"><a href="report.html?date=${dateKey}" class="text-amber-700 font-bold text-xs bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg hover:bg-amber-100">＋ 日誌を作成</a></td>
+            </tr>
+          `;
+        }
         if(dat.exists) {
           listBody.innerHTML += `
             <tr class="hover:bg-blue-50">
@@ -565,6 +575,27 @@
     function staffCountVal(v) { return (v === undefined || v === null || String(v).trim() === "") ? "" : String(v).trim(); }
     function findReport(dateKey) { return allReports.find(r => normalizeDate(r.date) === dateKey); }
 
+    // ===== 📅 毎日の日報枠 =====
+    // 日報は毎日発生するので、日誌がまだ無い日も「未記入の枠」として一覧に出す（枠は画面上だけ。シートに空行は作らない）。
+    // 枠を出すのは「来月の末日」まで（例：12月中は1月31日まで、1月1日になると2月末まで）。
+    // 枠の欄に入力するか日誌を開いて保存した時点で、save_daily_report がその日の行を初めて作る
+    function slotLimitKey() {
+      const now = new Date();
+      const last = new Date(now.getFullYear(), now.getMonth() + 2, 0); // 来月の末日
+      return `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`;
+    }
+    function nextDateKey(k) {
+      const p = k.split('-').map(Number); const d = new Date(p[0], p[1] - 1, p[2] + 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function emptySlot(k) { return { date: k, recorder: "", doctor: "", reason: "", events: [], slot: true }; }
+    // 編集した日の日誌が無ければ空の枠を作って一覧データに加える（保存されると実際の行になる）
+    function getOrCreateReport(k) {
+      let r = findReport(k);
+      if (!r && /^\d{4}-\d{2}-\d{2}$/.test(k)) { r = emptySlot(k); delete r.slot; allReports.push(r); }
+      return r;
+    }
+
     // スタッフの選択肢（日誌の記載者＝ナース、フライトドクター＝ドクター）
     function buildStaffOptions() {
       const sel = document.getElementById('staff-filter'); const keep = sel.value;
@@ -586,8 +617,20 @@
       const to = document.getElementById('staff-to').value || "9999-12-31";
       const place = document.getElementById('staff-place').value;
       const role = f.slice(0, 2); const name = f.slice(3);
-      return allReports.map(r => ({ key: normalizeDate(r.date), r: r, info: reasonToEditable(r.reason), auto: autoCounts(r) }))
-        .filter(x => x.key && x.key >= from && x.key <= to)
+      const toRow = r => ({ key: normalizeDate(r.date), r: r, info: reasonToEditable(r.reason), auto: autoCounts(r) });
+      const rows = allReports.map(toRow).filter(x => x.key && x.key >= from && x.key <= to);
+      // 🌟 スタッフで絞り込んでいない時は、日誌が無い日も「未記入の枠」として加える（最初の日誌の日〜来月末まで）
+      if (!f && (!place || place === '未選択') && rows.length < 5000) {
+        const have = new Set(allReports.map(r => normalizeDate(r.date)));
+        const first = [...have].filter(Boolean).sort()[0];
+        const limit = slotLimitKey();
+        let k = first && first > from ? first : from;
+        const end = to < limit ? to : limit;
+        if (k !== "0000-00-00" && /^\d{4}-\d{2}-\d{2}$/.test(k)) {
+          for (let n = 0; k <= end && n < 3700; n++, k = nextDateKey(k)) { if (!have.has(k)) rows.push(toRow(emptySlot(k))); }
+        }
+      }
+      return rows
         .filter(x => !f || String((role === 'ns' ? x.r.recorder : x.r.doctor) || "").trim() === name)
         .filter(x => !place || (place === '未選択' ? !x.info.place : x.info.place === place))
         .sort((a, b) => a.key < b.key ? -1 : 1);
@@ -606,9 +649,9 @@
         if (i.place === '浜町待機') { hamaDays++; if (ot) hamaOt += ot; }
         const placeOpts = ["", "浜町待機", "院内待機", "その他"].map(p => `<option value="${p}" ${i.place === p ? 'selected' : ''}>${p || '未選択'}</option>`).join("");
         const wk = WEEK_JA[new Date(k.replace(/-/g, '/')).getDay()];
-        return `<tr class="hover:bg-blue-50 ${i.place === '浜町待機' ? 'bg-amber-50' : ''}">
+        return `<tr class="hover:bg-blue-50 ${i.place === '浜町待機' ? 'bg-amber-50' : ''} ${x.r.slot ? 'text-slate-400' : ''}">
           <td class="py-2 text-center"><input type="checkbox" class="staff-hama" aria-label="${k} 浜町待機" data-date="${k}" ${i.place === '浜町待機' ? 'checked' : ''} onchange="onStaffHama(this)"></td>
-          <td class="py-2 font-mono font-bold text-slate-700 max-w-[220px]"><span class="whitespace-nowrap">${k} (${wk})</span>${staffCaseNos(x.r)}</td>
+          <td class="py-2 font-mono font-bold text-slate-700 max-w-[220px]"><span class="whitespace-nowrap">${k} (${wk})</span>${x.r.slot ? '<div class="text-[11px] text-slate-400">未記入</div>' : staffCaseNos(x.r)}</td>
           <td class="py-2 text-slate-600 whitespace-nowrap"><input type="text" list="staff-ns-list" maxlength="20" placeholder="ナース" class="staff-input w-24 font-bold" data-date="${k}" data-field="recorder" value="${escapeHtml(x.r.recorder || '')}" onchange="onStaffEdit(this)"> <input type="text" list="staff-dr-list" maxlength="20" placeholder="ドクター" class="staff-input w-24" data-date="${k}" data-field="doctor" value="${escapeHtml(x.r.doctor || '')}" onchange="onStaffEdit(this)"></td>
           <td class="py-2 text-center"><input type="number" inputmode="numeric" min="0" class="staff-input w-14 text-center" data-date="${k}" data-field="reqCount" value="${escapeHtml(req)}" placeholder="${x.auto.req}" onchange="onStaffEdit(this)"></td>
           <td class="py-2 text-center"><input type="number" inputmode="numeric" min="0" class="staff-input w-14 text-center" data-date="${k}" data-field="respCount" value="${escapeHtml(resp)}" placeholder="${x.auto.resp}" onchange="onStaffEdit(this)"></td>
@@ -618,8 +661,9 @@
           <td class="py-2 text-center no-print whitespace-nowrap"><a href="report.html?date=${k}" class="text-blue-600 font-bold text-xs bg-blue-50 px-3 py-3 rounded-lg inline-block">開く</a><div class="text-[11px] font-bold mt-0.5" id="staff-st-${k}">${getStaffPending()[k] ? '<span class="text-red-600">未送信</span>' : ''}</div></td>
         </tr>`;
       }).join("") || `<tr><td colspan="9" class="text-center py-8 text-slate-500 font-bold">該当する日誌がありません</td></tr>`;
+      const slotDays = rows.filter(x => x.r.slot).length;
       document.getElementById('staff-summary').innerHTML =
-        `${rows.length}日 ／ 要請 ${sumReq}件・対応 ${sumResp}件 ／ 浜町待機 ${hamaDays}日・時間外 ${minsToHm(hamaOt)}` +
+        `${rows.length - slotDays}日${slotDays ? `<span class="text-slate-500 font-semibold">（未記入の枠 ${slotDays}日）</span>` : ''} ／ 要請 ${sumReq}件・対応 ${sumResp}件 ／ 浜町待機 ${hamaDays}日・時間外 ${minsToHm(hamaOt)}` +
         `<span class="text-slate-500 font-semibold">（全待機場所の時間外 ${minsToHm(sumOt)}）</span>`;
       showStaffPendingBanner();
     }
@@ -678,7 +722,7 @@
     function onStaffHama(el) { staffEdit(el.dataset.date, 'place', el.checked ? '浜町待機' : '院内待機'); }
     function onStaffEdit(el) { staffEdit(el.dataset.date, el.dataset.field, el.value); }
     function staffEdit(k, field, value) {
-      const r = findReport(k); if (!r) return;
+      const r = getOrCreateReport(k); if (!r) return; // 未記入の枠に入力したら、その日の日誌を作る
       const pending = getStaffPending();
       pending[k] = Object.assign(pending[k] || {}, { [field]: value });
       setStaffPending(pending); // 🌟 送信前に端末内へ残す（原則A3-C：電波が切れても編集が消えない）
@@ -693,7 +737,7 @@
       staffSending[k] = true;
       const st = () => document.getElementById('staff-st-' + k);
       if (st()) st().innerHTML = '<span class="text-slate-500">保存中…</span>';
-      const r = findReport(k);
+      const r = getOrCreateReport(k);
       const sentChanges = JSON.stringify(getStaffPending()[k] || {});
       try {
         const res = await fetch(GAS_API_URL, {
@@ -724,7 +768,7 @@
     function flushStaffPending() {
       const pending = getStaffPending();
       Object.keys(pending).forEach(k => {
-        const r = findReport(k);
+        const r = getOrCreateReport(k); // 電波が無い時に枠へ入力した分も、枠を作り直して送る
         if (!r) { delete pending[k]; return; }
         applyStaffChanges(r, pending[k]);
       });
@@ -736,7 +780,7 @@
 
     // CSV出力（Excelで文字化けしないようBOM付きUTF-8。先頭が = + - @ の値は数式にならないよう ' を付ける）
     function exportStaffCsv() {
-      const rows = getStaffRows();
+      const rows = getStaffRows().filter(x => !x.r.slot); // 未記入の枠はCSVに出さない（集計を変えないため）
       if (!rows.length) return alert("出力する日誌がありません。");
       const cell = v => { let t = String(v == null ? "" : v); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
       const lines = [["日付", "曜日", "ナース(記載者)", "フライトドクター", "要請件数", "対応件数", "件数の入力", "待機場所", "待機理由", "勤務終了", "時間外(分)", "時間外", "要請番号"].map(cell).join(",")];
